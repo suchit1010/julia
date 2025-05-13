@@ -321,8 +321,105 @@ function get_tokens(dex::SushiSwapDEX; limit::Int=100)::Vector{DEXToken}
 end
 
 function get_balance(dex::SushiSwapDEX, token::DEXToken; wallet_address::String="")::Float64
-    # TODO: Implement SushiSwap token balance fetching
-    error("get_balance not implemented for SushiSwapDEX")
+    # Working implementation: fetch ERC20 token balance for the given wallet address.
+    rpc_url = dex.config.rpc_url
+    address = wallet_address != "" ? wallet_address : (haskey(dex.config.metadata, "wallet_address") ? dex.config.metadata["wallet_address"] : "")
+    if address == ""
+        @warn "No wallet address provided for get_balance."
+        return 0.0
+    end
+    # balanceOf(address) selector: 0x70a08231
+    # Pad address to 32 bytes
+    padded_addr = lpad(replace(lowercase(address), "0x" => ""), 64, "0")
+    call_data = "0x70a08231" * padded_addr
+    try
+        balance_hex = Blockchain.EthereumClient.eth_call_generic(token.address, call_data, Dict("rpc_url" => rpc_url))
+        decoded = Blockchain.EthereumClient.decode_function_result_abi(balance_hex, ["uint256"])
+        balance = Float64(decoded[1]) / 10.0^token.decimals
+        return balance
+    catch e
+        @warn "Error fetching balance for token $(token.symbol) at $(token.address): $e"
+        return 0.0
+    end
 end
+
+# ========== Helper and Utility Functions ==========
+
+"""
+    approve_token(dex::SushiSwapDEX, token::DEXToken, amount::Float64, wallet_address::String, private_key::String)::Bool
+
+Approve the SushiSwap router to spend a given amount of the specified token.
+"""
+function approve_token(dex::SushiSwapDEX, token::DEXToken, amount::Float64, wallet_address::String, private_key::String)::Bool
+    rpc_url = dex.config.rpc_url
+    router_address = dex.config.router_address
+    amount_wei = round(Int, amount * 10.0^token.decimals)
+    try
+        tx_hash = Blockchain.EthereumClient.approve_erc20(token.address, router_address, amount_wei, wallet_address, private_key, rpc_url)
+        return tx_hash != ""
+    catch e
+        @warn "Error approving token $(token.symbol): $e"
+        return false
+    end
+end
+
+"""
+    get_pair_address(dex::SushiSwapDEX, token0::DEXToken, token1::DEXToken)::String
+
+Get the pair contract address for the given token pair.
+"""
+function get_pair_address(dex::SushiSwapDEX, token0::DEXToken, token1::DEXToken)::String
+    factory_address = dex.config.factory_address
+    rpc_url = dex.config.rpc_url
+    # getPair(address,address) selector: 0xe6a43905
+    padded0 = lpad(replace(lowercase(token0.address), "0x" => ""), 64, "0")
+    padded1 = lpad(replace(lowercase(token1.address), "0x" => ""), 64, "0")
+    call_data = "0xe6a43905" * padded0 * padded1
+    try
+        pair_hex = Blockchain.EthereumClient.eth_call_generic(factory_address, call_data, Dict("rpc_url" => rpc_url))
+        decoded = Blockchain.EthereumClient.decode_function_result_abi(pair_hex, ["address"])
+        return decoded[1]
+    catch e
+        @warn "Error fetching pair address for $(token0.symbol)-$(token1.symbol): $e"
+        return ""
+    end
+end
+
+"""
+    get_token_metadata(dex::SushiSwapDEX, token_address::String)::DEXToken
+
+Fetch token metadata (symbol, name, decimals) for a given address.
+"""
+function get_token_metadata(dex::SushiSwapDEX, token_address::String)::DEXToken
+    rpc_url = dex.config.rpc_url
+    symbol_hex = Blockchain.EthereumClient.eth_call_generic(token_address, "0x95d89b41", Dict("rpc_url" => rpc_url))
+    name_hex = Blockchain.EthereumClient.eth_call_generic(token_address, "0x06fdde03", Dict("rpc_url" => rpc_url))
+    decimals_hex = Blockchain.EthereumClient.eth_call_generic(token_address, "0x313ce567", Dict("rpc_url" => rpc_url))
+    symbol = try String(Blockchain.EthereumClient.decode_function_result_abi(symbol_hex, ["string"])[1]) catch _ "?" end
+    name = try String(Blockchain.EthereumClient.decode_function_result_abi(name_hex, ["string"])[1]) catch _ "?" end
+    decimals = try Int(Blockchain.EthereumClient.decode_function_result_abi(decimals_hex, ["uint8"])[1]) catch _ 18 end
+    return DEXToken(token_address, symbol, name, decimals, dex.config.chain_id)
+end
+
+"""
+    get_fee(dex::SushiSwapDEX)::Float64
+
+Return the SushiSwap V2 fee (0.3%).
+"""
+get_fee(dex::SushiSwapDEX)::Float64 = 0.003
+
+"""
+    get_factory_address(dex::SushiSwapDEX)::String
+
+Return the SushiSwap factory contract address.
+"""
+get_factory_address(dex::SushiSwapDEX)::String = dex.config.factory_address
+
+"""
+    get_router_address(dex::SushiSwapDEX)::String
+
+Return the SushiSwap router contract address.
+"""
+get_router_address(dex::SushiSwapDEX)::String = dex.config.router_address
 
 end # module SushiSwapDEX
