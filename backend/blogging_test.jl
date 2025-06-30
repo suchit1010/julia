@@ -39,7 +39,7 @@ function main()
         TriggerConfig(Agents.CommonTypes.WEBHOOK_TRIGGER, WebhookTriggerParams())
     )
     
-    blogger_agent = Agents.create_agent("blogger_agent", blog_writer_blueprint)
+    blogger_agent = Agents.create_agent("blogger_agent", "Blogger agent", "Writes a tweet based on provided settings and posts it on X", blog_writer_blueprint)
     @info "Created blogger agent: $blogger_agent"
 
     @info "Existing agents:"
